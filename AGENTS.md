@@ -1,6 +1,6 @@
 # Agent working agreement
 
-Read README, docs/RESEARCH.md, docs/ARCHITECTURE.md, docs/COMPATIBILITY.md and docs/TESTING.md before changing implementation.
+Read README, docs/RESEARCH.md, docs/ARCHITECTURE.md, docs/COMPATIBILITY.md and docs/TESTING.md before changing implementation. Also read docs/IMPLEMENTATION-SPEC.md and docs/ACCEPTANCE-TESTS.md; use their gates and fixture IDs to guide work.
 
 - The target is a native Goose implementation, not a Perl wrapper.
 - Preserve upstream CLI compatibility as the default; compact agent output is opt-in.
