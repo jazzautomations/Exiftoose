@@ -17,6 +17,8 @@ An experimental native reimplementation of ExifTool in the Goose programming lan
 
 - [Research and upstream sources](docs/RESEARCH.md)
 - [Architecture](docs/ARCHITECTURE.md)
+- [Detailed implementation specification and source map](docs/IMPLEMENTATION-SPEC.md)
+- [Acceptance tests, oracle commands and release gates](docs/ACCEPTANCE-TESTS.md)
 - [Compatibility contract and matrix](docs/COMPATIBILITY.md)
 - [Verification plan](docs/TESTING.md)
 - [Smoke tests and build instructions](tests/README.md)
