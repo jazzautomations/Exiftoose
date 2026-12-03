@@ -14,4 +14,4 @@ Read README, docs/RESEARCH.md, docs/ARCHITECTURE.md, docs/COMPATIBILITY.md and d
 - Keep code modular; favor measured optimizations over speculation.
 - Update compatibility status and document known failures. If tools are unavailable, state which checks were not run.
 
-First task: select and pin the Goose and ExifTool versions, verify build on Linux, implement bounded binary reading, then JPEG APP1/EXIF and TIFF IFD parsing with synthetic fixtures and differential tests.
+Use docs/TOOLCHAIN.md and tests/verify.sh to reproduce the Linux builds and tests. Consult docs/COMPATIBILITY.md for the current coverage and docs/EXIFTOOL-OBSERVATIONS.md for upstream behavior and entry points.

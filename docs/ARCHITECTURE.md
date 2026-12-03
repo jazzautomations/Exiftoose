@@ -1,4 +1,4 @@
-# Architecture (proposed)
+# Architecture
 
 ## Invariants
 - Parsing is read-only. Never mutate the input while extracting metadata.
@@ -27,4 +27,4 @@ Keep each file's transient records in a bounded lifetime. Reuse per-worker resou
 - benchmarks/ : methodology, reproducible runners and raw results
 - docs/ : research, compatibility matrix, architecture and roadmap
 
-All modules and interfaces are proposals until implemented and tested.
+See [Compatibility](COMPATIBILITY.md) for the implemented modules and verified format and CLI scope.

@@ -1,6 +1,6 @@
 # Implementation specification and upstream study
 
-Status: design, not implemented. Reviewed 2026-12-01. The project aims at full practical CLI compatibility with ExifTool, including supported write operations, not merely EXIF extraction. The existing probe recognizes signatures only.
+This specification describes the full compatibility target. [Compatibility](COMPATIBILITY.md) records the verified implementation.
 
 ## 1. Authority and source map
 

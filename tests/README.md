@@ -1,14 +1,9 @@
 # Tests
 
-The initial smoke harness uses only the Python standard library and synthetic byte signatures. The probe is a draft, not a validated parser. It recognizes header signatures only, not file validity or metadata. The source and harness have not been built or executed against Goose in the authoring environment.
+Run from the repository root with the versions in [Toolchain](../docs/TOOLCHAIN.md).
 
-After installing a pinned Goose compiler, run from the repository root:
+```sh
+sh tests/verify.sh
+```
 
-    goose version
-    goose check src/main.goose
-    goose build --debug -o build/exiftoose src/main.goose
-    python3 tests/test_probe.py ./build/exiftoose
-    goose build -o build/exiftoose src/main.goose
-    python3 tests/test_probe.py ./build/exiftoose
-
-Record the compiler and C compiler versions. The next test milestone is independent bounded TIFF/EXIF decoding and differential tests against the pinned upstream tool. See ../docs/TESTING.md.
+Use `GOOSE`, `EXIFTOOL` or `PYTHON` to select executables. The verification script checks compilation and runs both test suites against debug and optimized binaries. The debug build keeps all compiler-generated bounds checks. The differential suite requires ExifTool 12.76 and compares selected fields against it and independently calculated values, including a write on a disposable copy. The runtime has no Perl or ExifTool dependency.

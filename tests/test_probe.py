@@ -27,6 +27,9 @@ class ProbeTests(unittest.TestCase):
             (b"\x89PNG\r\n\x1a", "UNKNOWN"),
             (b"GIF89", "UNKNOWN"),
             (b"II\x2a", "UNKNOWN"),
+            (b"RIFF\x04\x00\x00\x00WEBP", "WEBP"),
+            (b"RIFF\x04\x00\x00\x00WAVE", "WAV"),
+            (b"RIFF\x04\x00\x00\x00WAV", "UNKNOWN"),
             (b"not a recognized signature", "UNKNOWN"),
         ]
         with tempfile.TemporaryDirectory() as d:

@@ -1,6 +1,6 @@
 # Compatibility verification: executable acceptance plan
 
-Status: proposed; commands below are test plans, not executed results. Pin ExifTool and Goose before generating expected data. Use only synthetic or permission-cleared fixtures. The production parser must not invoke the oracle.
+The matrix below describes acceptance targets. See [Compatibility](COMPATIBILITY.md) for coverage verified by the current tests and [Toolchain](TOOLCHAIN.md) for pinned versions. Use synthetic or permission-cleared fixtures. The production parser runs independently of the oracle.
 
 ## Fixture inventory
 
