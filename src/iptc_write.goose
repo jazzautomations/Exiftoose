@@ -35,9 +35,16 @@ struct PhotoshopResource {
 fn iptc_write_tag(name: const u8[:]) -> IptcTag {
     if same_tag(name, "all") { return IptcTag { record: 0, id: 0, name: "all", form: IPTC_TEXT }; }
     if same_tag(name, "CodedCharacterSet") {
-        return IptcTag { record: 1, id: 90, name: "CodedCharacterSet", form: IPTC_TEXT };
+        let tag = IptcTag { record: 1, id: 90, name: "CodedCharacterSet", form: IPTC_TEXT };
+        return if iptc_write_supported(tag) { tag }
+               else { IptcTag { record: -1, id: -1, name: "", form: -1 } };
     }
-    for tag in IPTC_TAGS { if same_tag(name, tag.name) { return tag; } }
+    for tag in IPTC_TAGS {
+        if same_tag(name, tag.name) {
+            return if iptc_write_supported(tag) { tag }
+                   else { IptcTag { record: -1, id: -1, name: "", form: -1 } };
+        }
+    }
     return IptcTag { record: -1, id: -1, name: "", form: -1 };
 }
 

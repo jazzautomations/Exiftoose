@@ -7,6 +7,7 @@ import .jpeg_blocks;
 import .jpeg_strip;
 import .raw_tiff;
 import .exif_write;
+import .exif_copy;
 import .pdf_write;
 import .png_write;
 import .metadata_copy;
@@ -23,6 +24,7 @@ let WRITE_JPEG_STRIP = 6;
 let WRITE_PACKET_COPY = 7;
 let WRITE_XMP_FIELDS = 8;
 let WRITE_IPTC_FIELDS = 9;
+let WRITE_EXIF_COPY = 10;
 
 struct WriteOptions {
     operation: i64,
@@ -61,7 +63,7 @@ fn write_file_metadata(path: const u8[:], options: WriteOptions, value: const u8
                      let comment = if options.operation == WRITE_COMMENT { value } else { "" };
                      write_png_metadata(path, reader, wanted, comment, options.overwrite, options.keep_time)
                  } else if options.operation == WRITE_COMMENT { write_jpeg_comment(path, reader, options, value) }
-                 else if options.operation == WRITE_EXIF {
+                 else if options.operation == WRITE_EXIF || options.operation == WRITE_EXIF_COPY {
                      write_metadata_fields(path, reader, options, fields)
                  } else if options.operation == WRITE_XMP_FIELDS {
                      write_xmp_fields(path, reader, fields.xmp, options.overwrite, options.keep_time)
@@ -104,7 +106,7 @@ fn write_metadata_fields(path: const u8[:], reader: Reader, options: WriteOption
     var head: u8[>..] = [];
     if !read_at(reader, 0, min(reader.size, 40), head) { return -1; }
     let format = probe(head);
-    if format == "PNG" {
+    if format == "PNG" && options.operation != WRITE_EXIF_COPY {
         return write_png_fields(path, reader, fields.png_exif, fields.png_text,
                                 options.overwrite, options.keep_time);
     }
@@ -172,7 +174,7 @@ fn exif_ascii_assignment(arg: const u8[:], tag: const u8[:]) -> bool {
 }
 
 fn parse_exif_assignment(arg: const u8[:]) -> ExifEdit {
-    let invalid = ExifEdit { id: -1, text: "", orientation: 0, requires_exif: false };
+    let invalid = ExifEdit { id: -1, text: "", orientation: 0, requires_exif: false, remove: false };
     if arg.len < 2 || arg[0] != '-' { return invalid; }
     let qualified = assignment_prefix(arg, "-EXIF:") || assignment_prefix(arg, "-IFD0:");
     let start = if qualified { 6 } else { 1 };
@@ -181,23 +183,27 @@ fn parse_exif_assignment(arg: const u8[:]) -> ExifEdit {
     let tag = arg[start..start + equals];
     let value = arg[start + equals + 1..];
     if same_tag(tag, "Orientation") || same_tag(tag, "Orientation#") {
-        if value.len == 0 { return ExifEdit { id: 0x0112, text: "", orientation: 0, requires_exif: false }; }
+        if value.len == 0 {
+            return ExifEdit { id: 0x0112, text: "", orientation: 0, requires_exif: false, remove: true };
+        }
         if same_tag(tag, "Orientation#") {
             if value.len == 1 && value[0] >= '1' && value[0] <= '8' {
-                return ExifEdit { id: 0x0112, text: "", orientation: value[0] - '0', requires_exif: false };
+                return ExifEdit { id: 0x0112, text: "", orientation: value[0] - '0', requires_exif: false,
+                                  remove: false };
             }
         } else {
             for label, index in ORIENTATIONS {
                 if same_tag(value, label) {
-                    return ExifEdit { id: 0x0112, text: "", orientation: index + 1, requires_exif: false };
+                    return ExifEdit { id: 0x0112, text: "", orientation: index + 1, requires_exif: false,
+                                      remove: false };
                 }
             }
         }
-        return ExifEdit { id: 0x0112, text: "", orientation: -1, requires_exif: false };
+        return ExifEdit { id: 0x0112, text: "", orientation: -1, requires_exif: false, remove: false };
     }
     let id = ascii_field_id(tag);
     if id < 0 { return invalid; }
-    return ExifEdit { id: id, text: value, orientation: 0, requires_exif: false };
+    return ExifEdit { id: id, text: value, orientation: 0, requires_exif: false, remove: value.len == 0 };
 }
 
 fn queue_exif_edit(edits: ExifEdit[>..]&, edit: ExifEdit) {
@@ -314,12 +320,14 @@ fn write_metadata_batch(args: u8[:][:]) -> i64 {
     var png_text: PngTextEdit[>..] = [];
     var xmp: XmpAssignment[>..] = [];
     var iptc: IptcEdit[>..] = [];
+    var exif_selectors: ExifCopySelector[>..] = [];
     var options = WriteOptions { operation: 0, tag: "", blocks: 0,
                                  overwrite: false, keep_time: false, has_png_only_edits: false };
     var parse_options = true;
     var separator_index = -1;
     var empty_xmp_append = false;
     var copying = false;
+    var numeric_copy = false;
     var preserve: i64 = 0;
     var strip_all = false;
     var source_index = 0;
@@ -334,6 +342,7 @@ fn write_metadata_batch(args: u8[:][:]) -> i64 {
         let png_edit = parse_png_assignment(arg);
         let xmp_edit = parse_xmp_assignment(arg);
         let iptc_edit = parse_iptc_assignment(arg);
+        let exif_selector = parse_exif_copy_selector(arg);
         if !parse_options || arg.len == 0 || arg[0] != '-' {
             paths.push(arg);
         } else if arg == "--" {
@@ -349,6 +358,8 @@ fn write_metadata_batch(args: u8[:][:]) -> i64 {
             options.overwrite = true;
         } else if arg == "-P" {
             options.keep_time = true;
+        } else if arg == "-n" {
+            numeric_copy = true;
         } else if options.operation == 0 && same_tag(arg, "-TagsFromFile") {
             if index == args.len {
                 write_stderr("Expecting file name for -tagsFromFile option\n");
@@ -370,6 +381,9 @@ fn write_metadata_batch(args: u8[:][:]) -> i64 {
                                   options.operation == WRITE_JPEG_STRIP || options.operation == WRITE_PACKET_COPY) {
             if options.operation == 0 { options.operation = WRITE_JPEG_BLOCKS; }
             options.blocks |= groups;
+        } else if copying && exif_selector.source >= 0 {
+            if exif_selectors.len >= 256 { return 2; }
+            exif_selectors.push(exif_selector);
         } else if (options.operation == 0 || options.operation == WRITE_EXIF) &&
                   ((exif_edit.id >= 0 && exif_edit.orientation >= 0) || png_edit.field >= 0) {
             options.operation = WRITE_EXIF;
@@ -438,10 +452,18 @@ fn write_metadata_batch(args: u8[:][:]) -> i64 {
     var webp_groups = 0;
     var jpeg_format_error = false;
     var invalid_xmp = false;
+    var copied_exif_data: u8[>..] = [];
+    var copied_exif_values: ExifCopyValue[>..] = [];
     if copying {
         let source = args[source_index];
         if options.blocks == 0 {
-            write_stderr("Select EXIF, XMP, ICC_Profile or Comment for -tagsFromFile\n");
+            if exif_selectors.len == 0 {
+                write_stderr("Select an EXIF, XMP, ICC_Profile or Comment block or an IFD0 tag for -tagsFromFile\n");
+                return 2;
+            }
+            options.operation = WRITE_EXIF_COPY;
+        } else if exif_selectors.len > 0 {
+            write_stderr("Cannot combine IFD0 tags and metadata blocks in one -tagsFromFile operation\n");
             return 2;
         }
         var source_size: i64 = 0;
@@ -455,15 +477,26 @@ fn write_metadata_batch(args: u8[:][:]) -> i64 {
             return 1;
         }
         let reader = Reader { fd: fd, start: 0, size: source_size };
-        prepare_packet_copy(reader, options.blocks, jpeg_copy, png_copy, webp_copy,
-                            jpeg_groups, png_groups, webp_groups, jpeg_format_error, invalid_xmp);
+        if options.operation == WRITE_EXIF_COPY {
+            let warning = collect_exif_copy(reader, source, exif_selectors[..], numeric_copy,
+                                            copied_exif_data, copied_exif_values);
+            if warning.len > 0 { diagnostic(warning, source); }
+        } else {
+            prepare_packet_copy(reader, options.blocks, jpeg_copy, png_copy, webp_copy,
+                                jpeg_groups, png_groups, webp_groups, jpeg_format_error, invalid_xmp);
+        }
         exiftoose_close(fd);
         if jpeg_format_error {
             diagnostic("Warning: JPEG format error - ", source);
             jpeg_groups = 0;
         }
         if invalid_xmp { diagnostic("Warning: Invalid XMP data for XMP:XMP - ", source); }
-        if !invalid_xmp && jpeg_groups == 0 && png_groups == 0 && webp_groups == 0 {
+        for field in copied_exif_values {
+            let edit = ExifEdit { id: field.id, text: copied_exif_data[field.start..field.end],
+                                  orientation: field.orientation, requires_exif: false, remove: false };
+            queue_exif_edit(edits, edit);
+        }
+        if !invalid_xmp && edits.len == 0 && jpeg_groups == 0 && png_groups == 0 && webp_groups == 0 {
             diagnostic("Warning: No writable tags set from ", source);
         }
     }
@@ -477,9 +510,12 @@ fn write_metadata_batch(args: u8[:][:]) -> i64 {
     var failed = 0;
     let uses_write_summary = options.operation == WRITE_JPEG_BLOCKS || options.operation == WRITE_JPEG_STRIP ||
                              options.operation == WRITE_PACKET_COPY || options.operation == WRITE_EXIF ||
-                             options.operation == WRITE_XMP_FIELDS || options.operation == WRITE_IPTC_FIELDS;
+                             options.operation == WRITE_XMP_FIELDS || options.operation == WRITE_IPTC_FIELDS ||
+                             options.operation == WRITE_EXIF_COPY;
     for path in paths {
-        let result = if copying && jpeg_groups == 0 && png_groups == 0 && webp_groups == 0 { unchanged_copy_target(path) }
+        let result = if copying && edits.len == 0 && jpeg_groups == 0 && png_groups == 0 && webp_groups == 0 {
+                         unchanged_copy_target(path)
+                     }
                      else { write_file_metadata(path, options, value, copy, fields) };
         if result == 0 || result == 1 { updated += 1; }
         if result == 2 { unchanged += 1; }

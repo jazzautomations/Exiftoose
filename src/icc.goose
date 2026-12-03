@@ -3,6 +3,8 @@ import .output;
 
 let ICC_TAGS = ["ProfileVersion", "ProfileClass", "ColorSpaceData", "ProfileConnectionSpace",
                 "ProfileDateTime", "ProfileFileSignature", "RenderingIntent",
+                "PrimaryPlatform", "DeviceManufacturer", "DeviceModel", "DeviceAttributes",
+                "ProfileCreator", "ProfileID",
                 "ProfileDescription", "ProfileCopyright", "DeviceMfgDesc", "DeviceModelDesc",
                 "ProfileName", "MediaWhitePoint", "MediaBlackPoint"];
 
@@ -70,6 +72,54 @@ fn emit_icc_code(out: u8[>..]&, keys: EmittedTag[>..]&, options: Options,
     emit_tag(out, keys, options, tags, "ICC-header", name, 0, text, false);
 }
 
+fn icc_platform_name(code: const u8[:]) -> const u8[:] {
+    if code == "APPL" { return "Apple Computer Inc."; }
+    if code == "MSFT" { return "Microsoft Corporation"; }
+    if code == "SGI " { return "Silicon Graphics Inc."; }
+    if code == "SUNW" { return "Sun Microsystems Inc."; }
+    if code == "TGNT" { return "Taligent, Inc."; }
+    return code;
+}
+
+fn emit_icc_platform(out: u8[>..]&, keys: EmittedTag[>..]&, options: Options,
+                     tags: u8[:][:], name: const u8[:], code: const u8[:]) {
+    let value: u8[>..] = if options.numeric { code } else { icc_platform_name(code) };
+    emit_tag(out, keys, options, tags, "ICC-header", name, 0, value, false);
+}
+
+fn emit_icc_attributes(out: u8[>..]&, keys: EmittedTag[>..]&, options: Options,
+                       tags: u8[:][:], data: const u8[:]) {
+    let high = uint32(data, 0, false);
+    let low = uint32(data, 4, false);
+    if options.numeric {
+        emit_tag(out, keys, options, tags, "ICC-header", "DeviceAttributes", 0,
+                 str(high, " ", low), false);
+        return;
+    }
+    var labels: u8[>..] = [];
+    if (high & 0x80000000) != 0 { labels.append("Transparency"); }
+    else { labels.append("Reflective"); }
+    labels.append(if (high & 0x40000000) != 0 { ", Matte" } else { ", Glossy" });
+    labels.append(if (high & 0x20000000) != 0 { ", Negative" } else { ", Positive" });
+    labels.append(if (high & 0x10000000) != 0 { ", Black and White" } else { ", Color" });
+    emit_tag(out, keys, options, tags, "ICC-header", "DeviceAttributes", 0, labels, false);
+}
+
+fn emit_icc_profile_id(out: u8[>..]&, keys: EmittedTag[>..]&, options: Options,
+                       tags: u8[:][:], data: const u8[:]) {
+    var value: u8[>..] = [];
+    let hex = "0123456789abcdef";
+    for byte, index in data {
+        if options.numeric {
+            if index > 0 { value.push(' '); }
+            value.append(str(byte));
+        } else {
+            value.push(hex[byte >> 4]); value.push(hex[byte & 15]);
+        }
+    }
+    emit_tag(out, keys, options, tags, "ICC-header", "ProfileID", 0, value, false);
+}
+
 fn read_icc(bytes: const u8[:], out: u8[>..]&, keys: EmittedTag[>..]&,
             options: Options, tags: u8[:][:]) -> bool {
     if bytes.len < 132 || bytes[36..40] != "acsp" { return false; }
@@ -94,8 +144,14 @@ fn read_icc(bytes: const u8[:], out: u8[>..]&, keys: EmittedTag[>..]&,
     emit_icc_code(out, keys, options, tags, "ProfileConnectionSpace", data[20..24]);
     emit_tag(out, keys, options, tags, header, "ProfileDateTime", 0, icc_date(data), false);
     emit_icc_code(out, keys, options, tags, "ProfileFileSignature", data[36..40]);
+    emit_icc_platform(out, keys, options, tags, "PrimaryPlatform", data[40..44]);
+    emit_icc_platform(out, keys, options, tags, "DeviceManufacturer", data[48..52]);
+    emit_icc_code(out, keys, options, tags, "DeviceModel", data[52..56]);
+    emit_icc_attributes(out, keys, options, tags, data[56..64]);
     emit_tag(out, keys, options, tags, header, "RenderingIntent", intent, label,
              options.numeric || label.len == 0);
+    emit_icc_platform(out, keys, options, tags, "ProfileCreator", data[80..84]);
+    emit_icc_profile_id(out, keys, options, tags, data[84..100]);
 
     for i in count {
         let entry = 132 + i * 12;

@@ -61,10 +61,8 @@ class CaptureModes(unittest.TestCase):
             path.write_bytes(data)
             actual = run(EXE, "-j", "-G1", "-ExifIFD:all", path)
             oracle = run(ORACLE, "-j", "-G1", "-ExifIFD:all", path)
-            # ExifTool treats this as an illegal but nonfatal ExifIFD table size;
-            # the current reader rejects the truncated directory as invalid metadata.
-            self.assertEqual(actual.returncode, 1)
-            self.assertIn(b"Illegal ExifIFD directory size", oracle.stderr)
+            self.assertEqual((actual.returncode, actual.stdout, actual.stderr),
+                             (oracle.returncode, oracle.stdout, oracle.stderr))
             self.assertEqual(oracle.returncode, 0)
             self.assertEqual(path.read_bytes(), data)
 

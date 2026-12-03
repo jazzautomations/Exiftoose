@@ -24,7 +24,11 @@ def profile(bad_offset=False):
     header[12:24] = b"mntrRGB XYZ "
     struct.pack_into(">6H", header, 24, 2026, 12, 2, 12, 0, 0)
     header[36:44] = b"acspAPPL"
+    header[48:56] = b"APPLtest"
+    struct.pack_into(">Q", header, 56, 0x8000000000000001)
     struct.pack_into(">I", header, 64, 0)
+    header[80:84] = b"APPL"
+    header[84:100] = bytes(range(16))
     table = bytearray(struct.pack(">I", len(tags)))
     offset = 132 + len(tags) * 12
     payload = bytearray()
@@ -44,6 +48,19 @@ def run(tool, *args):
 
 
 class IccXyzTags(unittest.TestCase):
+    def test_icc_header_identity_fields_match_oracle(self):
+        data = profile()
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "identity.icc"
+            path.write_bytes(data)
+            fields = ("-PrimaryPlatform", "-DeviceManufacturer", "-DeviceModel",
+                      "-DeviceAttributes", "-ProfileCreator", "-ProfileID")
+            for args in (("-G1", "-s", *fields), ("-j", "-G1", *fields),
+                         ("-j", "-G1", "-n", *fields)):
+                actual, expected = run(EXE, *args, path), run(ORACLE, *args, path)
+                self.assertEqual((actual.returncode, actual.stdout, actual.stderr),
+                                 (expected.returncode, expected.stdout, expected.stderr))
+
     def test_media_white_and_black_points_match_oracle(self):
         data = profile()
         with tempfile.TemporaryDirectory() as folder:

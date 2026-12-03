@@ -486,5 +486,132 @@ class PngExifWriterTests(unittest.TestCase):
             self.assertFalse(path.with_name("unsafe.png_original").exists())
 
 
+class ExifTagCopyTests(unittest.TestCase):
+    def test_selected_copy_between_jpeg_and_tiff_keeps_destination_metadata_and_media(self):
+        for source_suffix in ("jpg", "tif"):
+            with self.subTest(source=source_suffix), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                source = root / f"source.{source_suffix}"
+                source.write_bytes(jpeg_with_exif(ascii_tiff("<")) if source_suffix == "jpg"
+                                   else grayscale_tiff(">")[0])
+                assignments = ("-IFD0:Make=Câmera de teste", "-IFD0:Artist=Érica", "-IFD0:Model=Source Model",
+                               "-IFD0:Copyright=Copyright Source", "-IFD0:Orientation#=8",
+                               "-IFD0:ModifyDate=2025:04:03 05:06:07")
+                setup = run(ORACLE, "-overwrite_original", *assignments, source)
+                self.assertEqual(setup.returncode, 0, setup.stderr)
+                original_source = source.read_bytes()
+
+                jpeg = jpeg_with_exif(ascii_tiff(">"))
+                _, end = exif_segment(jpeg)
+                jpeg = jpeg[:end] + b"\xff\xfe\x00\x06Keep" + jpeg[end:]
+                tiff, strip_offset, pixels, next_ifd = grayscale_tiff("<")
+                target_jpeg = root / "target.jpg"
+                target_tiff = root / "target.tif"
+                reference_jpeg = root / "reference.jpg"
+                reference_tiff = root / "reference.tif"
+                for path, data in ((target_jpeg, jpeg), (reference_jpeg, jpeg),
+                                   (target_tiff, tiff), (reference_tiff, tiff)):
+                    path.write_bytes(data)
+                    os.utime(path, (1600000000, 1600000000))
+
+                args = ("-P", "-tagsfromfile", source, "-make", "-eXiF:Artist", "-All:Copyright",
+                        "-IFD0:Orientation#", "-EXIF:ModifyDate")
+                actual = run(EXE, *args, target_jpeg, target_tiff)
+                expected = run(ORACLE, *args, reference_jpeg, reference_tiff)
+                self.assertEqual(actual.returncode, 0, actual.stderr)
+                self.assertEqual((actual.returncode, actual.stdout, actual.stderr),
+                                 (expected.returncode, expected.stdout, expected.stderr))
+                fields = ("-s", "-G1", "-n", "-Make", "-Model", "-Artist", "-Copyright", "-Orientation",
+                          "-ModifyDate", "-Comment", "-IFD1:ImageDescription")
+                for native, reference, before in ((target_jpeg, reference_jpeg, jpeg),
+                                                   (target_tiff, reference_tiff, tiff)):
+                    reread = run(ORACLE, *fields, native)
+                    self.assertEqual(reread.returncode, 0, reread.stderr)
+                    self.assertEqual(reread.stdout, run(ORACLE, *fields, reference).stdout)
+                    self.assertIn("Câmera de teste", reread.stdout)
+                    self.assertIn("Érica", reread.stdout)
+                    self.assertNotIn("Source Model", reread.stdout)
+                    self.assertEqual(native.with_name(native.name + "_original").read_bytes(), before)
+                    self.assertEqual(native.stat().st_mtime, 1600000000)
+                updated_jpeg = target_jpeg.read_bytes()
+                before_start, before_end = exif_segment(jpeg)
+                after_start, after_end = exif_segment(updated_jpeg)
+                self.assertEqual(updated_jpeg[:after_start] + updated_jpeg[after_end:],
+                                 jpeg[:before_start] + jpeg[before_end:])
+                updated_tiff = target_tiff.read_bytes()
+                self.assertEqual(updated_tiff[strip_offset:strip_offset + len(pixels)], pixels)
+                self.assertEqual(updated_tiff[next_ifd:len(tiff)], tiff[next_ifd:])
+                self.assertEqual(source.read_bytes(), original_source)
+
+    def test_redirect_into_new_exif_and_keep_first_backup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source.jpg"
+            native = root / "target.jpg"
+            reference = root / "reference.jpg"
+            source.write_bytes(jpeg_with_exif(ascii_tiff()))
+            native.write_bytes(JPEG)
+            reference.write_bytes(JPEG)
+            fields = ("-s", "-G1", "-n", "-Artist", "-Software", "-Copyright", "-ImageDescription")
+            for selectors in (("-EXIF:Artist < IFD0:Make", "-Model>Software", "-Copyright<Orientation#"),
+                              ("-n", "-Artist<Make", "-Artist<Model", "-ImageDescription<Orientation")):
+                args = ("-TagsFromFile", source, *selectors)
+                actual = run(EXE, *args, native)
+                expected = run(ORACLE, *args, reference)
+                self.assertEqual(actual.returncode, 0, actual.stderr)
+                self.assertEqual((actual.returncode, actual.stdout, actual.stderr),
+                                 (expected.returncode, expected.stdout, expected.stderr))
+                self.assertEqual(run(ORACLE, *fields, native).stdout, run(ORACLE, *fields, reference).stdout)
+                self.assertEqual(native.with_name(native.name + "_original").read_bytes(), JPEG)
+
+    def test_empty_value_and_zero_orientation_are_copied_with_overwrite(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "empty.jpg"
+            native = root / "target.jpg"
+            reference = root / "reference.jpg"
+            tiff = (b"II" + struct.pack("<HIH", 42, 8, 2) + struct.pack("<HHII", 0x010F, 2, 1, 0) +
+                    struct.pack("<HHIHHI", 0x0112, 3, 1, 0, 0, 0))
+            source.write_bytes(jpeg_with_exif(tiff))
+            for path in (native, reference):
+                path.write_bytes(jpeg_with_exif(ascii_tiff()))
+            args = ("-overwrite_original", "-TagsFromFile", source, "-Make", "-Orientation#")
+            actual = run(EXE, *args, native)
+            expected = run(ORACLE, *args, reference)
+            self.assertEqual((actual.returncode, actual.stdout, actual.stderr),
+                             (expected.returncode, expected.stdout, expected.stderr))
+            fields = ("-j", "-G1", "-n", "-Make", "-Orientation", "-Model")
+            reread = json.loads(run(ORACLE, *fields, native).stdout)[0]
+            reference_tags = json.loads(run(ORACLE, *fields, reference).stdout)[0]
+            self.assertEqual(reread, dict(reference_tags, SourceFile=str(native)))
+            self.assertEqual(reread["IFD0:Make"], "")
+            self.assertEqual(reread["IFD0:Orientation"], 0)
+            self.assertFalse(native.with_name(native.name + "_original").exists())
+
+    def test_missing_or_malformed_source_leaves_target_unchanged(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = root / "target.jpg"
+            target.write_bytes(JPEG)
+            fixtures = (("missing.jpg", None), ("no-exif.jpg", JPEG),
+                        ("truncated.jpg", b"\xff\xd8\xff\xe1\x00\x42Exif\0\0x"),
+                        ("truncated.tif", b"II\x2a\0\x08\0\0\0\x01\0"),
+                        ("invalid-exif.jpg", jpeg_with_exif(b"invalid EXIF header")))
+            for name, content in fixtures:
+                with self.subTest(source=name):
+                    source = root / name
+                    if content is not None:
+                        source.write_bytes(content)
+                    args = ("-TagsFromFile", source, "-Make", target)
+                    actual = run(EXE, *args)
+                    expected = run(ORACLE, *args)
+                    self.assertEqual((actual.returncode, actual.stdout, actual.stderr),
+                                     (expected.returncode, expected.stdout, expected.stderr))
+                    self.assertEqual(target.read_bytes(), JPEG)
+                    self.assertFalse(target.with_name(target.name + "_original").exists())
+                    if content is not None:
+                        self.assertEqual(source.read_bytes(), content)
+
+
 if __name__ == "__main__":
     unittest.main()

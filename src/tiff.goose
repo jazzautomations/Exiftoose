@@ -211,6 +211,14 @@ fn emit_tiff_text(out: u8[>..]&, keys: EmittedTag[>..]&, options: Options,
     emit_tag(out, keys, options, tags, group, name, 0, text, false);
 }
 
+fn emit_exififd_warning(out: u8[>..]&, keys: EmittedTag[>..]&, options: Options,
+                        tags: u8[:][:], message: const u8[:]) {
+    emit_tag(out, keys, options, tags, "ExifTool", "Warning", 0, message, false);
+    if !selected(tags, "ExifTool", "Warning") {
+        diagnostic(str("Warning: ", message, " - "), options.source_path);
+    }
+}
+
 fn read_tiff(reader: Reader, out: u8[>..]&, keys: EmittedTag[>..]&,
              options: Options, tags: u8[:][:], orientation: OrientationField&,
              container_group: const u8[:]) -> bool {
@@ -244,14 +252,32 @@ fn read_tiff(reader: Reader, out: u8[>..]&, keys: EmittedTag[>..]&,
         }
         index += 1;
 
+        let exif = directory.group == "ExifIFD";
+        if exif && directory.offset <= reader.size && !within(reader.size, directory.offset, 2) {
+            emit_exififd_warning(out, keys, options, tags, "Bad ExifIFD directory");
+            continue;
+        }
         var count_bytes: u8[>..] = [];
         if !read_at(reader, directory.offset, 2, count_bytes) { return false; }
         let count = uint16(count_bytes, 0, little);
         if count > remaining { return false; }
         remaining -= count;
 
+        let entries_offset = directory.offset + 2;
+        let entries_size = count * 12;
+        if exif {
+            // ExifIFD is a single directory with an optional four-byte trailer.
+            let tail = reader.size - entries_offset - entries_size;
+            if tail < 0 || tail == 1 || tail == 3 {
+                let warning = if tail < 0 { str("Bad ExifIFD directory") }
+                              else { str("Illegal ExifIFD directory size (", count, " entries)") };
+                emit_exififd_warning(out, keys, options, tags, warning);
+                continue;
+            }
+        }
         var entries: u8[>..] = [];
-        if !read_at(reader, directory.offset + 2, count * 12 + 4, entries) { return false; }
+        let read_size = if exif { entries_size } else { entries_size + 4 };
+        if !read_at(reader, entries_offset, read_size, entries) { return false; }
         if directory.group == "GPS" {
             if !read_gps(reader, entries, count, little, out, keys, options, tags) { return false; }
             continue;
@@ -446,7 +472,8 @@ fn read_tiff(reader: Reader, out: u8[>..]&, keys: EmittedTag[>..]&,
             } else if !emit_file_packet(reader, thumbnail_offset, thumbnail_size, out, keys, options, tags,
                                         "IFD1", "ThumbnailImage") { return false; }
         }
-        let next = uint32(entries, count * 12, little);
+        if exif { continue; }
+        let next = uint32(entries, entries_size, little);
         if next != 0 {
             if next < 8 || pending.len == MAX_TIFF_DIRECTORIES { return false; }
             let base = if directory.group == "SubIFD" { "SubIFD" } else { "IFD" };

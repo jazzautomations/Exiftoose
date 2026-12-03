@@ -375,7 +375,10 @@ def raw_tiff(vendor, kind, order="<", *, with_subifd=False):
 
 
 def run(command, *args):
-    return subprocess.run([command, *map(str, args)], capture_output=True, timeout=5)
+    # ExifTool is launched repeatedly against crafted fixtures. On slower or
+    # space-constrained CI hosts Perl startup plus filesystem pressure can exceed
+    # five seconds even when the operation completes normally.
+    return subprocess.run([command, *map(str, args)], capture_output=True, timeout=30)
 
 
 class MetadataTests(unittest.TestCase):

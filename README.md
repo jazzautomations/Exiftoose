@@ -24,6 +24,7 @@ An independent native reimplementation of ExifTool in the Goose programming lang
 - Add, update or remove JPEG comments and selected EXIF IFD0 tags, including Orientation, Make, Model, ImageDescription, Software, ModifyDate, Artist and Copyright. JPEG, classic TIFF and PNG support setting, growing and deleting several of these tags in one command. In PNG, use `-EXIF:Make=VALUE` to select EXIF and `-PNG:Make=VALUE` to select the native PNG field. The same command can edit both. Text values accept UTF-8. The default creates an `_original` backup and retains the first backup on subsequent updates. Use `-P` to preserve the modification time and `-overwrite_original` to skip backup creation.
 - Create, update or remove selected XMP fields in sidecars, JPEG APP1 and PNG iTXt with `-XMP:TAG=VALUE` or a schema prefix. Writes support scalar values, repeated list values and language alternatives such as `-XMP-dc:Title-pt-BR=Olá`.
 - Copy EXIF, XMP, ICC profiles and comments between JPEG and PNG files with explicit selectors after `-TagsFromFile`. Remove EXIF, XMP and ICC blocks individually or together.
+- Copy selected EXIF IFD0 fields between JPEG and classic TIFF with `-TagsFromFile`, including direct redirection between supported fields. Other destination metadata stays in place.
 - Use `-all=` on JPEG to strip application segments and comments before the first scan, as well as trailers after the end marker. It preserves Adobe APP14 by default. A group exclusion such as `--ICC_Profile:all` keeps the selected block.
 - Add, replace or delete PNG comments with `-Comment=`. Remove EXIF, XMP, ICC or trailers individually, or use `-all=` for the PNG metadata groups handled by the writer.
 - Identify JPEG, PNG, GIF classic TIFF, WebP, WAV, ICC, MP4/MOV, HEIF/AVIF, FLAC, Ogg, MP3 and PDF signatures with `--probe`.
@@ -49,6 +50,7 @@ goose build -o build/exiftoose src/main.goose
 ./build/exiftoose '-Comment=Example' disposable-copy.jpg
 ./build/exiftoose -TagsFromFile source.jpg -EXIF -ICC_Profile disposable-copy.jpg
 ./build/exiftoose -TagsFromFile source.png -EXIF -XMP -ICC_Profile disposable-copy.jpg
+./build/exiftoose -TagsFromFile source.tif -IFD0:Make -Orientation# '-Artist<Copyright' disposable-copy.jpg
 ./build/exiftoose '-EXIF:all=' '-XMP:all=' disposable-copy.jpg
 ./build/exiftoose '-all=' --ICC_Profile:all disposable-copy.jpg
 ./build/exiftoose '-EXIF:all=' '-XMP:all=' disposable-copy.png

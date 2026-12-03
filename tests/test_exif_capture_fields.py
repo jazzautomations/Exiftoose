@@ -43,6 +43,18 @@ def capture_tiff(order="<", *, bad_lens_offset=False, bad_lens_count=False, bad_
     return (b"II" if order == "<" else b"MM") + pack("HI", 42, 8) + body
 
 
+def exif_table_tiff(order):
+    pack = lambda fmt, *values: struct.pack(order + fmt, *values)
+    ifd0_offset = 8
+    exif_offset = ifd0_offset + 2 + 2 * 12 + 4
+    header = (b"II" if order == "<" else b"MM") + pack("HI", 42, ifd0_offset)
+    ifd0 = (pack("H", 2) + pack("HHIHH", 0x0112, 3, 1, 6, 0)
+            + pack("HHII", 0x8769, 4, 1, exif_offset) + pack("I", 0))
+    exif = (pack("H", 2) + pack("HHIHH", 0x8822, 3, 1, 3, 0)
+            + pack("HHIHH", 0x8827, 3, 1, 400, 0))
+    return header + ifd0, exif
+
+
 def run(tool, *args):
     return subprocess.run([tool, *map(str, args)], capture_output=True, timeout=20)
 
@@ -81,6 +93,52 @@ class ExifCaptureFields(unittest.TestCase):
                     self.assertEqual(result.returncode, 1)
                     self.assertEqual(result.stdout, b"")
                     self.assertEqual(path.read_bytes(), malformed)
+
+    def test_exif_directory_tail_matches_exiftool(self):
+        flags = ("-j", "-G1", "-FileType", "-Orientation", "-ExifIFD:all", "-Warning")
+        illegal_size = "Illegal ExifIFD directory size (2 entries)"
+        bad_directory = "Bad ExifIFD directory"
+        trailer = b"\x11\x22\x33\x44"
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "exif-directory.tif"
+            for order in ("<", ">"):
+                parent, exif = exif_table_tiff(order)
+                for suffix, warning in (
+                    (exif, None), (exif + trailer[:1], illegal_size),
+                    (exif + trailer[:2], None), (exif + trailer[:3], illegal_size),
+                    (exif + trailer, None), (exif[:-1], bad_directory),
+                    (exif[:1], bad_directory), (b"", bad_directory),
+                ):
+                    with self.subTest(order=order, exif_size=len(suffix)):
+                        data = parent + suffix
+                        path.write_bytes(data)
+                        actual, oracle = run(EXE, *flags, path), run(ORACLE, *flags, path)
+                        self.assertEqual((actual.returncode, actual.stderr), (0, b""))
+                        self.assertEqual((actual.returncode, actual.stderr), (oracle.returncode, oracle.stderr))
+                        expected = {"SourceFile": str(path), "File:FileType": "TIFF",
+                                    "IFD0:Orientation": "Rotate 90 CW"}
+                        if warning is None:
+                            expected.update({"ExifIFD:ExposureProgram": "Aperture-priority AE", "ExifIFD:ISO": 400})
+                        else:
+                            expected["ExifTool:Warning"] = warning
+                        self.assertEqual(json.loads(oracle.stdout), [expected])
+                        self.assertEqual(json.loads(actual.stdout), [expected])
+                        self.assertEqual(path.read_bytes(), data)
+
+    def test_ifd0_still_requires_its_complete_table(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "ifd0-directory.tif"
+            for order in ("<", ">"):
+                parent, _ = exif_table_tiff(order)
+                for missing in (4, 2):
+                    with self.subTest(order=order, missing=missing):
+                        data = parent[:-missing]
+                        path.write_bytes(data)
+                        result = run(EXE, "-j", path)
+                        self.assertEqual(result.returncode, 1)
+                        self.assertEqual(result.stdout, b"")
+                        self.assertIn(b"Invalid or unreadable", result.stderr)
+                        self.assertEqual(path.read_bytes(), data)
 
 
 if __name__ == "__main__":

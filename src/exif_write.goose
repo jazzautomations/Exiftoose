@@ -33,10 +33,7 @@ struct ExifEdit {
     text: const u8[:],
     orientation: i64,
     requires_exif: bool,
-}
-
-fn removes_exif_field(edit: ExifEdit) -> bool {
-    return if edit.id == 0x0112 { edit.orientation == 0 } else { edit.text.len == 0 };
+    remove: bool,
 }
 
 fn exif_edit_kind(edit: ExifEdit) -> i64 {
@@ -362,9 +359,8 @@ fn append_ifd0(directory: const u8[:], root: i64, edits: const ExifEdit[:],
     var additions: i64[>..] = [];
     var removals = 0;
     for edit, i in edits {
-        let remove = removes_exif_field(edit);
-        if remove && fields[i].found { removals += 1; }
-        if !remove && !fields[i].found && (allow_implicit || !edit.requires_exif) { additions.push(i); }
+        if edit.remove && fields[i].found { removals += 1; }
+        if !edit.remove && !fields[i].found && (allow_implicit || !edit.requires_exif) { additions.push(i); }
     }
     let new_count = count + additions.len - removals;
     if new_count > MAX_WRITE_ENTRIES { return false; }
@@ -388,7 +384,7 @@ fn append_ifd0(directory: const u8[:], root: i64, edits: const ExifEdit[:],
         if index == count { break; }
         var removed = false;
         for edit, i in edits {
-            if fields[i].found && fields[i].entry == root + offset && removes_exif_field(edit) {
+            if fields[i].found && fields[i].entry == root + offset && edit.remove {
                 removed = true;
                 break;
             }
@@ -451,7 +447,7 @@ fn prepare_exif_packet(packet: Reader, existing: bool, density: ExifDensity,
 
     var allow_implicit = existing;
     for edit in edits {
-        allow_implicit = allow_implicit || (!edit.requires_exif && !removes_exif_field(edit));
+        allow_implicit = allow_implicit || (!edit.requires_exif && !edit.remove);
     }
     var fields: Ifd0Field[>..] = [];
     var changed = false;
@@ -459,7 +455,7 @@ fn prepare_exif_packet(packet: Reader, existing: bool, density: ExifDensity,
     var only_deletes = true;
     for edit in edits {
         var field = empty_ifd0_field();
-        let remove = removes_exif_field(edit);
+        let remove = edit.remove;
         let allow_insert = allow_implicit || !edit.requires_exif;
         if existing && !find_ifd0_field(packet, edit.id, exif_edit_kind(edit), little,
                                         remove, allow_insert, field) {
@@ -476,7 +472,7 @@ fn prepare_exif_packet(packet: Reader, existing: bool, density: ExifDensity,
     for edit, i in edits {
         let field = fields[i];
         if !field.found { continue; }
-        if removes_exif_field(edit) {
+        if edit.remove {
             for index in field.slot { tiff[field.offset + index] = 0; }
         } else if edit.id == 0x0112 {
             put_tiff_int(tiff, field.entry + 8, 2, edit.orientation, little);
@@ -553,7 +549,7 @@ fn update_tiff_row(reader: Reader, directory: u8[>..]&, root: i64, suffix: u8[>.
                    edit: ExifEdit, field: Ifd0Field, little: bool,
                    patches: FilePatch[>..]&, before: u8[>..]&, after: u8[>..]&) -> bool {
     let row = field.entry - root;
-    let remove = removes_exif_field(edit);
+    let remove = edit.remove;
     if edit.id == 0x0112 {
         if !remove { put_tiff_int(directory, row + 8, 2, edit.orientation, little); }
         return true;
@@ -606,7 +602,7 @@ fn write_tiff_ifd0(path: const u8[:], reader: Reader, edits: const ExifEdit[:],
     var relayout = false;
     for edit in edits {
         var field = empty_ifd0_field();
-        let remove = removes_exif_field(edit);
+        let remove = edit.remove;
         if !find_ifd0_field(reader, edit.id, exif_edit_kind(edit), little, remove, !edit.requires_exif, field) {
             return -1;
         }
